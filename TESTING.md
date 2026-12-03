@@ -4,10 +4,10 @@ This document records how the Library Management System was tested, the problems
 
 ## How to run the tests
 ```
-javac *.java
-java LibraryTests
+javac -d out *.java
+java -cp out LibraryTests
 ```
-Expected last line: `Total: 33 | Passed: 33 | Failed: 0`
+Expected last line: `Total: 57 | Passed: 57 | Failed: 0`
 
 ## Test strategy
 | Type | What it checks | Tests |
@@ -16,6 +16,8 @@ Expected last line: `Total: 33 | Passed: 33 | Failed: 0`
 | Integration tests | Service, data classes and file storage working together (issue, return, fine, save and reload) | 12 |
 | Edge case and system tests | Boundary values and wrong data (day 7 and day 8, damaged files, special characters) | 6 |
 | Operations tests | Backup and restore of data | 2 |
+| JSON tests | Reading and writing JSON, escaping, broken input | 4 |
+| Web API tests | Real HTTP requests to the REST API and the web page, status codes, special characters, large and broken requests | 20 |
 | Performance tests | Speed and correctness with 2000 books | 2 |
 | Manual user tests | Running the menu with normal and wrong inputs | done by hand |
 
@@ -54,6 +56,30 @@ Expected last line: `Total: 33 | Passed: 33 | Failed: 0`
 | D1 | Backup | Copies of all data files are created |
 | D2 | Restore from a backup | Data from backup time is loaded |
 | D2 | Restore from a backup | Data from backup time is loaded |
+| J1 | Read a flat JSON object | Values are correct |
+| J2 | Write quotes and backslashes | Escaped correctly |
+| J3 | Read escaped characters | Correct text |
+| J4 | Read nested or broken JSON | Rejected |
+| W1 | GET /api/health | 200 and status ok |
+| W2 | POST /api/books | 201 and the new id |
+| W3 | GET /api/books | New book is listed |
+| W4 | POST a book with an empty title | 400 with an error message |
+| W5 | POST /api/members | 201 |
+| W6 | POST /api/issue | Book becomes unavailable |
+| W7 | Issue the same book again | 400, "already issued" |
+| W8 | GET /api/issued | Book and member names shown |
+| W9 | POST /api/return on time | 200 and fine 0 |
+| W10 | Search by keyword | Match found; empty list when nothing matches |
+| W11 | Unknown address | 404 |
+| W12 | DELETE /api/books | 405 |
+| W13 | Request body is not JSON | 400 |
+| W14 | Title with quotes and backslash | Saved and returned correctly |
+| W15 | GET / | Web page served as HTML |
+| W16 | POST /api/backup | 200 |
+| W17 | Request body larger than 10 KB | 413 |
+| W18 | Text instead of a number for bookId | 400 |
+| W19 | Page source | Never uses innerHTML |
+| W20 | Health counts | Correct numbers of books and members |
 | P1 | Add 2000 books | Less than 3 seconds |
 | P2 | Reload 2000 books | All 2000 present |
 
@@ -70,4 +96,7 @@ Expected last line: `Total: 33 | Passed: 33 | Failed: 0`
 - Two people cannot use the same data files at the same time.
 - Two members can have the same name.
 - Searching with an empty keyword shows all books.
-- The program is single-user and console based.
+- The web edition has no login and handles one request at a time. It is meant for one librarian on a trusted computer.
+
+## Manual and browser testing of the web page
+The web page was also tested in a real browser: adding a book, issuing, returning, searching and backup all worked and the counters updated correctly. A book title containing `<img src=x onerror=alert(1)>` was shown as plain text and no script ran. No errors appeared in the browser console, and the page has no horizontal scrolling on a phone-size screen (390 px wide).

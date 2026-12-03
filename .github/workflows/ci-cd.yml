@@ -40,6 +40,21 @@ jobs:
           test -f staging-logs/library-0.log
           cat staging-logs/library-0.log
 
+      - name: Staging smoke test (web edition)
+        run: |
+          LIBRARY_DATA_DIR=staging-data-web LIBRARY_LOG_DIR=staging-logs-web java -jar library-management-system.jar web 8081 &
+          SERVER_PID=$!
+          for i in 1 2 3 4 5 6 7 8 9 10; do
+            curl -sf http://127.0.0.1:8081/api/health > /dev/null && break
+            sleep 1
+          done
+          curl -sf http://127.0.0.1:8081/api/health | tee health.txt
+          grep -q '"status":"ok"' health.txt
+          curl -sf -X POST -H 'Content-Type: application/json' -d '{"title":"Web Smoke","author":"CI"}' http://127.0.0.1:8081/api/books
+          curl -sf http://127.0.0.1:8081/api/books | grep -q "Web Smoke"
+          curl -sf http://127.0.0.1:8081/ | grep -q "Library Management System"
+          kill $SERVER_PID
+
       - name: Save the JAR file
         uses: actions/upload-artifact@v4
         with:

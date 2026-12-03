@@ -1,3 +1,8 @@
+import com.sun.net.httpserver.HttpServer;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
@@ -33,6 +38,17 @@ public class LibraryTests {
             System.out.println("   (unexpected " + e.getClass().getSimpleName() + ")");
             check(name, false);
         }
+    }
+
+    private static HttpResponse<String> call(HttpClient client, int port, String method, String path, String body)
+            throws Exception {
+        HttpRequest.Builder b = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path));
+        if (body == null) {
+            b.method(method, HttpRequest.BodyPublishers.noBody());
+        } else {
+            b.method(method, HttpRequest.BodyPublishers.ofString(body)).header("Content-Type", "application/json");
+        }
+        return client.send(b.build(), HttpResponse.BodyHandlers.ofString());
     }
 
     private static LibraryService newLibrary(Path dir) throws Exception {
@@ -135,6 +151,102 @@ public class LibraryTests {
         check("D2 a backup can be restored and has the data from backup time",
                 restored.getBooks().size() == 1 && restored.getMembers().size() == 1
                         && restored.getActiveRecords().size() == 1);
+
+        System.out.println("\n=== JSON TESTS ===");
+        java.util.Map<String, String> parsed = Json.parseObject(" { \"title\" : \"Java\", \"id\" : 3, \"ok\": true } ");
+        check("J1 a flat JSON object is read correctly",
+                parsed.get("title").equals("Java") && parsed.get("id").equals("3") && parsed.get("ok").equals("true"));
+        check("J2 quotes and backslashes are escaped when writing JSON",
+                Json.quote("He said \"hi\" \\ back").equals("\"He said \\\"hi\\\" \\\\ back\""));
+        check("J3 escaped characters are read correctly",
+                Json.parseObject("{\"a\":\"line1\\nA\\u0041\"}").get("a").equals("line1\nAA"));
+        boolean badJsonRejected = false;
+        try {
+            Json.parseObject("{\"a\": [1,2]}");
+        } catch (IllegalArgumentException jsonError) {
+            badJsonRejected = true;
+        }
+        check("J4 unsupported or broken JSON is rejected", badJsonRejected);
+
+        System.out.println("\n=== WEB API TESTS ===");
+        Path webDir = Files.createTempDirectory("lib-web");
+        LibraryService webLib = newLibrary(webDir);
+        HttpServer server = new WebServer(webLib, "test").start("127.0.0.1", 0);
+        int port = server.getAddress().getPort();
+        HttpClient http = HttpClient.newHttpClient();
+        try {
+            HttpResponse<String> r = call(http, port, "GET", "/api/health", null);
+            check("W1 health check returns status ok", r.statusCode() == 200 && r.body().contains("\"status\":\"ok\""));
+
+            r = call(http, port, "POST", "/api/books", "{\"title\":\"Java Basics\",\"author\":\"James Gosling\"}");
+            check("W2 adding a book returns 201 and its id", r.statusCode() == 201 && r.body().contains("\"id\":1"));
+
+            r = call(http, port, "GET", "/api/books", null);
+            check("W3 listing books shows the new book", r.statusCode() == 200 && r.body().contains("Java Basics"));
+
+            r = call(http, port, "POST", "/api/books", "{\"title\":\"\",\"author\":\"X\"}");
+            check("W4 a book with an empty title is rejected with 400", r.statusCode() == 400 && r.body().contains("error"));
+
+            r = call(http, port, "POST", "/api/members", "{\"name\":\"Prakhar\"}");
+            check("W5 adding a member returns 201", r.statusCode() == 201 && r.body().contains("Prakhar"));
+
+            r = call(http, port, "POST", "/api/issue", "{\"bookId\":1,\"memberId\":1}");
+            boolean issued = r.statusCode() == 200;
+            r = call(http, port, "GET", "/api/books", null);
+            check("W6 issuing a book makes it unavailable", issued && r.body().contains("\"available\":false"));
+
+            r = call(http, port, "POST", "/api/issue", "{\"bookId\":1,\"memberId\":1}");
+            check("W7 issuing the same book again gives a clear error",
+                    r.statusCode() == 400 && r.body().contains("already issued"));
+
+            r = call(http, port, "GET", "/api/issued", null);
+            check("W8 issued list shows book and member names",
+                    r.statusCode() == 200 && r.body().contains("Java Basics") && r.body().contains("Prakhar"));
+
+            r = call(http, port, "POST", "/api/return", "{\"bookId\":1}");
+            check("W9 returning a book on time has no fine", r.statusCode() == 200 && r.body().contains("\"fine\":0"));
+
+            r = call(http, port, "GET", "/api/books?q=gosling", null);
+            boolean found = r.body().contains("Java Basics");
+            r = call(http, port, "GET", "/api/books?q=zzz", null);
+            check("W10 search finds matching books and returns an empty list otherwise", found && r.body().equals("[]"));
+
+            r = call(http, port, "GET", "/nope", null);
+            check("W11 an unknown address returns 404", r.statusCode() == 404);
+
+            r = call(http, port, "DELETE", "/api/books", null);
+            check("W12 a wrong method returns 405", r.statusCode() == 405);
+
+            r = call(http, port, "POST", "/api/books", "this is not json");
+            check("W13 a broken request body returns 400", r.statusCode() == 400);
+
+            r = call(http, port, "POST", "/api/books", "{\"title\":\"He said \\\"hi\\\" \\\\ back\",\"author\":\"A\"}");
+            boolean created = r.statusCode() == 201;
+            r = call(http, port, "GET", "/api/books", null);
+            check("W14 quotes and backslashes in a title are saved and returned correctly",
+                    created && r.body().contains("He said \\\"hi\\\" \\\\ back"));
+
+            r = call(http, port, "GET", "/", null);
+            check("W15 the web page is served as HTML", r.statusCode() == 200
+                    && r.headers().firstValue("Content-Type").orElse("").startsWith("text/html")
+                    && r.body().contains("Library Management System"));
+
+            r = call(http, port, "POST", "/api/backup", null);
+            check("W16 backup through the API works", r.statusCode() == 200 && r.body().contains("Backup created"));
+
+            r = call(http, port, "POST", "/api/books", "{\"title\":\"" + "a".repeat(30000) + "\",\"author\":\"A\"}");
+            check("W17 a very large request is rejected with 413", r.statusCode() == 413);
+
+            r = call(http, port, "POST", "/api/issue", "{\"bookId\":\"abc\",\"memberId\":1}");
+            check("W18 a text value instead of a number returns 400", r.statusCode() == 400);
+
+            check("W19 the web page never uses innerHTML (prevents script injection)", !WebPage.HTML.contains("innerHTML"));
+
+            r = call(http, port, "GET", "/api/health", null);
+            check("W20 health check shows the correct counts", r.body().contains("\"books\":2") && r.body().contains("\"members\":1"));
+        } finally {
+            server.stop(0);
+        }
 
         System.out.println("\n=== PERFORMANCE TEST ===");
         Path perf = Files.createTempDirectory("lib-perf");

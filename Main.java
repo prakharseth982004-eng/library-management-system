@@ -12,7 +12,7 @@ import java.util.logging.LogRecord;
 import java.util.logging.Logger;
 
 public class Main {
-    private static final String VERSION = "1.0.0";
+    private static final String VERSION = "2.0.0";
     private static final Logger LOG = Logger.getLogger("library");
     private static final Scanner sc = new Scanner(System.in);
 
@@ -76,6 +76,24 @@ public class Main {
         System.out.println("0. Exit");
     }
 
+    /** Starts the web edition: java -jar library-management-system.jar web [port] */
+    private static void startWebEdition(LibraryService library, String[] args) {
+        String host = setting("LIBRARY_HOST", "127.0.0.1");
+        String portText = args.length > 1 ? args[1] : setting("LIBRARY_PORT", "8080");
+        try {
+            int port = Integer.parseInt(portText);
+            new WebServer(library, VERSION).start(host, port);
+            System.out.println("Web edition is running at http://" + host + ":" + port + "  (press Ctrl+C to stop)");
+            LOG.info("Web server started on " + host + ":" + port);
+            Runtime.getRuntime().addShutdownHook(new Thread(() -> LOG.info("Application stopped")));
+        } catch (NumberFormatException e) {
+            System.out.println("Error: the port must be a number, for example 8080.");
+        } catch (IOException e) {
+            System.out.println("Error: could not start the web server (" + e.getMessage() + "). Try another port.");
+            LOG.severe("Web server could not start: " + e.getMessage());
+        }
+    }
+
     public static void main(String[] args) {
         String dataFolder = setting("LIBRARY_DATA_DIR", "data");
         setupLogging(setting("LIBRARY_LOG_DIR", "logs"));
@@ -88,6 +106,11 @@ public class Main {
         } catch (LibraryException e) {
             System.out.println("Error: " + e.getMessage());
             LOG.severe("Application could not start: " + e.getMessage());
+            return;
+        }
+
+        if (args.length > 0 && args[0].equalsIgnoreCase("web")) {
+            startWebEdition(library, args);
             return;
         }
 
